@@ -181,6 +181,23 @@ export async function getReactions(chatId, messageId) {
     [parseUuid(chatId), parseMessageId(messageId)], P);
   return r.rows.map((x) => ({ userId: x.user_id, emoji: x.emoji }));
 }
+/** Batch-fetch reactions for many messages in one chat (one multi-partition read).
+ *  (chat_id, message_id) is the partition key, so `message_id IN ?` is bounded by
+ *  the page size. Returns Map<messageIdString, [{userId, emoji}]>. */
+export async function getReactionsFor(chatId, messageIds) {
+  const cid = parseUuid(chatId);
+  const ids = (messageIds || []).map(parseMessageId).filter(Boolean);
+  if (!cid || ids.length === 0) return new Map();
+  const r = await cql().execute(
+    'SELECT message_id, user_id, emoji FROM reactions WHERE chat_id=? AND message_id IN ?', [cid, ids], P);
+  const map = new Map();
+  for (const x of r.rows) {
+    const k = String(x.message_id);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push({ userId: x.user_id, emoji: x.emoji });
+  }
+  return map;
+}
 
 /** Most recent messages (newest first — DESC clustering). */
 export async function getLatest(chatId, limit = 30) {

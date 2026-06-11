@@ -84,10 +84,19 @@ export async function sendMessage({ chatId, senderId, clientMsgId, type, body, m
   return { message, duplicate };
 }
 
-export function getMessages(chatId, { before, since, limit = 30 } = {}) {
-  if (since) return msg.getSince(chatId, since, Math.min(Number(limit) || 200, 500));
-  if (before) return msg.getBefore(chatId, before, Math.min(Number(limit) || 30, 100));
-  return msg.getLatest(chatId, Math.min(Number(limit) || 30, 100));
+export async function getMessages(chatId, { before, since, limit = 30 } = {}) {
+  const list = since
+    ? await msg.getSince(chatId, since, Math.min(Number(limit) || 200, 500))
+    : before
+      ? await msg.getBefore(chatId, before, Math.min(Number(limit) || 30, 100))
+      : await msg.getLatest(chatId, Math.min(Number(limit) || 30, 100));
+  // Enrich with reactions in ONE batched read so they render on load (reactions
+  // live in a separate table, not on the message row).
+  if (list.length) {
+    const rx = await msg.getReactionsFor(chatId, list.map((m) => m.id));
+    for (const m of list) m.reactions = rx.get(m.id) || [];
+  }
+  return list;
 }
 
 export async function markRead(chatId, userId, upToId) {
