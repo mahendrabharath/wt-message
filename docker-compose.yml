@@ -1,0 +1,118 @@
+# Local infrastructure for wt-message.
+#   ScyllaDB      → CQL-compatible Cassandra (source of truth)
+#   Elasticsearch → message search index
+#   Redis         → Socket.IO adapter (cross-instance realtime) + presence
+#   RabbitMQ      → durable event backbone (decoupled side-effects, fan-out)
+#
+# Usage:
+#   cd wt-message && docker compose up -d
+#   docker compose ps          # check health
+#   docker compose down        # stop (add -v to wipe data)
+
+services:
+  scylla:
+    image: scylladb/scylla:6.2
+    container_name: wtmsg-scylla
+    # developer-mode + low resource caps so it runs comfortably on a laptop
+    command: --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+    ports:
+      - "9042:9042"          # CQL
+    volumes:
+      - scylla-data:/var/lib/scylla
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe cluster' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: wtmsg-es
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false      # dev only — no auth
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - bootstrap.memory_lock=true
+      - http.cors.enabled=true            # let the elasticvue browser UI connect
+      - http.cors.allow-origin=/.*/       # regex form — a bare '*' breaks ES's YAML parser
+      - http.cors.allow-headers=X-Requested-With,Content-Type,Content-Length,Authorization
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  # Redis — shared "nervous system" so Socket.IO emits reach sockets on EVERY
+  # wt-message instance (not just the one that handled the send). Also backs
+  # presence + rate-limiting later.
+  redis:
+    image: redis:7.4-alpine
+    container_name: wtmsg-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # RabbitMQ — durable event backbone. Producers publish message.created etc.;
+  # worker processes (indexer, notifier) consume. Management UI on :15672.
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: wtmsg-rabbit
+    environment:
+      - RABBITMQ_DEFAULT_USER=wtmsg
+      - RABBITMQ_DEFAULT_PASS=wtmsg
+    ports:
+      - "5672:5672"        # AMQP
+      - "15672:15672"      # management UI (http://localhost:15672  user/pass: wtmsg/wtmsg)
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  # ── Web UIs for inspecting the data stores (dev convenience) ──────────────
+  # RabbitMQ already ships its own UI on :15672 (see the rabbitmq service above).
+
+  # Elasticsearch browser UI — view indices, run/search queries visually.
+  # On first load, "Add cluster" → URI http://localhost:9200 (no auth).
+  elasticvue:
+    image: cars10/elasticvue:latest
+    container_name: wtmsg-elasticvue
+    ports:
+      - "8080:8080"
+    depends_on:
+      - elasticsearch
+
+  # Redis GUI (official). Add a database → host host.docker.internal, port 6379.
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: wtmsg-redisinsight
+    ports:
+      - "5540:5540"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - redis
+    volumes:
+      - redisinsight-data:/data
+
+volumes:
+  scylla-data:
+  es-data:
+  redis-data:
+  rabbit-data:
+  redisinsight-data:
