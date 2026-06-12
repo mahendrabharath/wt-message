@@ -49,6 +49,32 @@ export async function addMember(chatId, actorId, newUserId) {
   await postSystem(chatId, actorId, `${actorId} added ${newUserId}`);
 }
 
+/**
+ * Idempotently bind a wt-message GROUP chat to an external group (domain+refId)
+ * and reconcile its participants to EXACTLY match `participants` (+ the actor).
+ * Called by the client when opening a group chat AND by wtgroups on any
+ * membership change — same call, fully convergent. Returns the chat id.
+ */
+export async function syncGroupChat({ refId, domain = 'group', title, participants = [], actorId, prune = true }) {
+  const chatId = await convo.getOrCreateGroupChat({ domain, refId }, actorId, title);
+  const desired = new Set([actorId, ...participants].map(String).filter(Boolean));
+  const current = new Set((await convo.getParticipantIds(chatId)).map(String));
+
+  for (const uid of desired) {
+    if (!current.has(uid)) { await convo.addParticipant(chatId, uid, 'member'); await postSystem(chatId, actorId, `${uid} joined`); }
+  }
+  // prune=false (client open): the caller only has a partial member page, so we
+  // must NOT remove anyone. prune=true (wtgroups, authoritative full list):
+  // reconcile both ways so members who left lose access.
+  if (prune) {
+    for (const uid of current) {
+      if (!desired.has(uid)) { await convo.removeParticipant(chatId, uid); await postSystem(chatId, actorId, `${uid} left`); }
+    }
+  }
+  if (title) await convo.setTitle(chatId, title);
+  return chatId;
+}
+
 export async function removeMember(chatId, actorId, userId) {
   await convo.removeParticipant(chatId, userId);
   await postSystem(chatId, actorId, `${userId} was removed`);

@@ -32,6 +32,21 @@ router.post('/discussions', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Eager group-chat sync from wtgroups: find-or-create the group's chat and
+// reconcile its participants to the supplied member list. actingUserId (the
+// admin/creator performing the change) becomes the chat's owner/actor.
+router.post('/groups/sync', async (req, res, next) => {
+  try {
+    const { refId, title, participants } = req.body || {};
+    if (!refId) return res.status(400).json({ error: 'refId required' });
+    const members = Array.isArray(participants) ? participants.map(String) : [];
+    const actorId = req.actingUserId || members[0];
+    if (!actorId) return res.status(400).json({ error: 'actingUserId or participants required' });
+    const chatId = await svc.syncGroupChat({ refId, title, participants: members, actorId });
+    res.status(200).json({ chatId });
+  } catch (e) { next(e); }
+});
+
 router.post('/requests', async (req, res, next) => {
   try {
     const { from, to, message, context } = req.body || {};

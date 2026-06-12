@@ -95,6 +95,44 @@ export async function createGroupChat(creatorId, memberIds, title, context = {})
   return chatId.toString();
 }
 
+/** Find-or-create a GROUP chat keyed by its context (domain, refId) — the group
+ *  it belongs to. Like getOrCreateDiscussion but type='group' with a real
+ *  participant set: the creator is added as admin. Indexing by context makes
+ *  "the chat for group G" a single idempotent lookup, so membership sync never
+ *  forks a second chat for the same group. */
+export async function getOrCreateGroupChat(context = {}, createdBy = null, title = null) {
+  const domain = String(context.domain || '');
+  const refId = String(context.refId || '');
+  if (!domain || !refId) throw Object.assign(new Error('context {domain, refId} required'), { status: 400 });
+
+  const found = await cql().execute(
+    'SELECT chat_id FROM conversation_by_context WHERE context_domain=? AND context_ref_id=?', [domain, refId], P);
+  if (found.rowLength) return found.rows[0].chat_id.toString();
+
+  const chatId = newUuid();
+  const now = new Date();
+  // LWT so two concurrent "open the group chat" calls can't create two chats.
+  const idx = await cql().execute(
+    'INSERT INTO conversation_by_context (context_domain, context_ref_id, chat_id) VALUES (?,?,?) IF NOT EXISTS',
+    [domain, refId, chatId], P);
+  if (!idx.rows[0]['[applied]']) return idx.rows[0].chat_id.toString();
+
+  await cql().execute(
+    `INSERT INTO conversations (chat_id,type,status,title,context_domain,context_ref_id,created_by,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [chatId, 'group', 'active', title || null, domain, refId, createdBy ? String(createdBy) : null, now, now], P);
+  if (createdBy) {
+    await cql().execute('INSERT INTO participants (chat_id,user_id,role,joined_at) VALUES (?,?,?,?)', [chatId, String(createdBy), 'admin', now], P);
+    await cql().execute('INSERT INTO conversations_by_user (user_id,chat_id,last_message_at) VALUES (?,?,?)', [String(createdBy), chatId, now], P);
+  }
+  return chatId.toString();
+}
+
+export async function setTitle(chatId, title) {
+  const id = parseUuid(chatId);
+  await cql().execute('UPDATE conversations SET title=?, updated_at=? WHERE chat_id=?', [title || null, new Date(), id], P);
+}
+
 export async function addParticipant(chatId, userId, role = 'member') {
   const id = parseUuid(chatId);
   const now = new Date();

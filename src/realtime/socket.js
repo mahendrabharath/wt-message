@@ -2,6 +2,7 @@ import { config } from '../config/index.js';
 import { logger } from '../lib/logger.js';
 import { verifyJwt } from '../auth/jwt.js';
 import { loadAuthorizedConversation } from '../auth/authz.js';
+import { markOnline, markOffline } from './presence.js';
 
 let ioRef = null;
 export const getIo = () => ioRef;
@@ -41,7 +42,7 @@ export function setupSocket(io) {
     logger.debug({ sid: socket.id, user: socket.userId || '(anon)' }, 'socket connected');
     // Join a per-user room so this device receives inbox/notification events for
     // ALL the user's chats, even ones they haven't opened.
-    if (socket.userId) socket.join(userRoomFor(socket.userId));
+    if (socket.userId) { socket.join(userRoomFor(socket.userId)); markOnline(socket.userId).catch(() => {}); }
 
     // Authorize before joining: only participants may subscribe to a chat room.
     socket.on('joinChat', async (chatId) => {
@@ -52,6 +53,8 @@ export function setupSocket(io) {
         return;
       }
       socket.join(roomFor(chatId));
+      // Tell others already in the room that this member is online/present.
+      if (socket.userId) socket.to(roomFor(chatId)).emit('presence.update', { chatId, userId: socket.userId, online: true });
     });
 
     socket.on('leaveChat', (chatId) => { if (chatId) socket.leave(roomFor(chatId)); });
@@ -79,6 +82,15 @@ export function setupSocket(io) {
     socket.on('markRead', receipt('read'));
     socket.on('markDelivered', receipt('delivered'));
 
-    socket.on('disconnect', () => logger.debug({ sid: socket.id }, 'socket disconnected'));
+    socket.on('disconnect', () => {
+      logger.debug({ sid: socket.id }, 'socket disconnected');
+      if (!socket.userId) return;
+      // Capture the chat rooms before they're torn down, so we can tell peers.
+      const chatRooms = [...socket.rooms].filter((r) => r.startsWith('chat:'));
+      markOffline(socket.userId).then((nowOffline) => {
+        // Only announce offline when the user has NO sockets left (multi-device).
+        if (nowOffline) for (const room of chatRooms) socket.to(room).emit('presence.update', { chatId: room.slice(5), userId: socket.userId, online: false });
+      }).catch(() => {});
+    });
   });
 }
