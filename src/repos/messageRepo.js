@@ -14,6 +14,7 @@ function mapMessage(row) {
     type: row.type,
     body: row.body,
     mediaMeta: row.media_meta ? safeParse(row.media_meta) : null,
+    attachments: row.attachments ? safeParse(row.attachments) : null,
     replyTo: row.reply_to ? row.reply_to.toString() : null,
     replyPreview: row.reply_preview ? safeParse(row.reply_preview) : null,
     rootId: row.root_id ? row.root_id.toString() : null,
@@ -42,7 +43,7 @@ export async function getById(chatId, messageId) {
  * a retried send returns the SAME message instead of creating a duplicate.
  * Returns { message, duplicate }.
  */
-export async function sendIdempotent({ chatId, clientMsgId, senderId, type = 'text', body = '', mediaMeta = null, replyTo = null, enqueueEvent = false }) {
+export async function sendIdempotent({ chatId, clientMsgId, senderId, type = 'text', body = '', mediaMeta = null, attachments = null, replyTo = null, enqueueEvent = false }) {
   const cid = parseUuid(chatId);
   const msgId = newMessageId();
 
@@ -77,6 +78,7 @@ export async function sendIdempotent({ chatId, clientMsgId, senderId, type = 'te
   const message = mapMessage({
     chat_id: cid, message_id: msgId, client_msg_id: clientMsgId, sender_id: senderId,
     type, body, media_meta: mediaMeta ? JSON.stringify(mediaMeta) : null,
+    attachments: attachments ? JSON.stringify(attachments) : null,
     reply_to: replyToTu, reply_preview: replyPreview ? JSON.stringify(replyPreview) : null,
     root_id: rootId, edited_at: null, deleted_for_everyone: false, created_at: now,
   });
@@ -85,10 +87,11 @@ export async function sendIdempotent({ chatId, clientMsgId, senderId, type = 'te
   // the outbox event commit together or not at all — so a committed message can
   // never exist without its event waiting to be published.
   const batch = [{
-    query: `INSERT INTO messages (chat_id,message_id,client_msg_id,sender_id,type,body,media_meta,reply_to,reply_preview,root_id,deleted_for_everyone,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    query: `INSERT INTO messages (chat_id,message_id,client_msg_id,sender_id,type,body,media_meta,attachments,reply_to,reply_preview,root_id,deleted_for_everyone,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     params: [cid, msgId, String(clientMsgId), String(senderId), type, body,
-      mediaMeta ? JSON.stringify(mediaMeta) : null, replyToTu,
+      mediaMeta ? JSON.stringify(mediaMeta) : null,
+      attachments ? JSON.stringify(attachments) : null, replyToTu,
       replyPreview ? JSON.stringify(replyPreview) : null, rootId, false, now],
   }];
   if (replyToTu) {
@@ -133,10 +136,10 @@ export async function deleteForEveryone(chatId, messageId, actorId, { enqueueEve
   if (existing.senderId !== String(actorId)) { const e = new Error('only the sender can delete for everyone'); e.status = 403; throw e; }
 
   const now = new Date();
-  const message = { ...existing, body: '', mediaMeta: null, deletedForEveryone: true, editedAt: now };
+  const message = { ...existing, body: '', mediaMeta: null, attachments: null, deletedForEveryone: true, editedAt: now };
   const batch = [{
-    query: 'UPDATE messages SET deleted_for_everyone=true, body=?, media_meta=?, edited_at=? WHERE chat_id=? AND message_id=?',
-    params: ['', null, now, parseUuid(chatId), parseMessageId(messageId)],
+    query: 'UPDATE messages SET deleted_for_everyone=true, body=?, media_meta=?, attachments=?, edited_at=? WHERE chat_id=? AND message_id=?',
+    params: ['', null, null, now, parseUuid(chatId), parseMessageId(messageId)],
   }];
   if (enqueueEvent) batch.push(outbox.insertStatement('message.deleted', String(chatId), { type: 'message.deleted', chatId: existing.chatId, message }));
   await cql().batch(batch, P);

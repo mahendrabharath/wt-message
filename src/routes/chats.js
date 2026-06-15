@@ -79,9 +79,9 @@ router.get('/:chatId/messages', authChat, async (req, res, next) => {
 // Send (idempotent via clientMsgId)
 router.post('/:chatId/messages', authChat, async (req, res, next) => {
   try {
-    const { clientMsgId, body, type, mediaMeta, replyTo } = req.body || {};
+    const { clientMsgId, body, type, mediaMeta, attachments, replyTo } = req.body || {};
     if (!clientMsgId) return res.status(400).json({ error: 'clientMsgId required (idempotency key)' });
-    const out = await svc.sendMessage({ chatId: req.params.chatId, senderId: req.userId, clientMsgId, type, body, mediaMeta, replyTo });
+    const out = await svc.sendMessage({ chatId: req.params.chatId, senderId: req.userId, clientMsgId, type, body, mediaMeta, attachments, replyTo });
     res.status(out.duplicate ? 200 : 201).json(out);
   } catch (e) { next(e); }
 });

@@ -41,7 +41,7 @@ const TABLES = [
   // Messages, newest-first within a chat (timeuuid clustering)
   `CREATE TABLE IF NOT EXISTS messages (
      chat_id uuid, message_id timeuuid, client_msg_id text, sender_id text,
-     type text, body text, media_meta text, reply_to timeuuid, root_id timeuuid,
+     type text, body text, media_meta text, attachments text, reply_to timeuuid, root_id timeuuid,
      edited_at timestamp, deleted_for_everyone boolean, created_at timestamp,
      PRIMARY KEY ((chat_id), message_id)
    ) WITH CLUSTERING ORDER BY (message_id DESC)`,
@@ -108,6 +108,10 @@ export async function connectCassandra() {
     // Denormalized snapshot of the quoted message so the UI renders a reply
     // bubble without a second fetch: JSON { messageId, senderId, type, snippet }.
     'ALTER TABLE messages ADD reply_preview text',
+    // Album messages: JSON array of media objects [{ url, mime, size, width,
+    // height, name }] so ONE message can carry a caption (body) + N images.
+    // `media_meta` stays for single non-image media (audio/video/doc).
+    'ALTER TABLE messages ADD attachments text',
   ];
   for (const m of MIGRATIONS) {
     try { await client.execute(m); } catch (e) {

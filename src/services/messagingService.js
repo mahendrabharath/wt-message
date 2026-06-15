@@ -80,7 +80,7 @@ export async function removeMember(chatId, actorId, userId) {
   await postSystem(chatId, actorId, `${userId} was removed`);
 }
 
-export async function sendMessage({ chatId, senderId, clientMsgId, type, body, mediaMeta, replyTo }) {
+export async function sendMessage({ chatId, senderId, clientMsgId, type, body, mediaMeta, attachments, replyTo }) {
   const conv = await convo.getById(chatId);
   if (!conv) { const e = new Error('chat not found'); e.status = 404; throw e; }
   if (conv.status === 'blocked' || conv.status === 'closed') {
@@ -88,7 +88,7 @@ export async function sendMessage({ chatId, senderId, clientMsgId, type, body, m
   }
 
   const eventsOn = amqpEnabled();
-  const { message, duplicate } = await msg.sendIdempotent({ chatId, clientMsgId, senderId, type, body, mediaMeta, replyTo, enqueueEvent: eventsOn });
+  const { message, duplicate } = await msg.sendIdempotent({ chatId, clientMsgId, senderId, type, body, mediaMeta, attachments, replyTo, enqueueEvent: eventsOn });
 
   if (!duplicate) {
     const participantIds = await convo.getParticipantIds(chatId);
